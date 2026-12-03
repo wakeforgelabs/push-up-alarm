@@ -1,0 +1,32 @@
+# Codemagic cloud build for Push-Up Alarm (Flutter).
+# No local Android SDK / Flutter needed — build runs on Codemagic servers.
+# Connect this repo in Codemagic (Sign in with GitHub -> wakeforgelabs),
+# then Start build. Download the APK from the build artifacts.
+workflows:
+  android-apk:
+    name: Android APK (release)
+    max_build_duration: 60
+    environment:
+      flutter: stable
+      java: 17
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Make gradlew executable
+        script: chmod +x android/gradlew
+      - name: Analyze
+        script: flutter analyze || true
+      - name: Build release APK
+        script: flutter build apk --release
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
+    publishing:
+      email:
+        recipients:
+          - nitesh.98master@gmail.com
+        notify:
+          success: true
+          failure: true
