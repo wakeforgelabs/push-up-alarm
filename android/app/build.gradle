@@ -24,10 +24,11 @@ if (flutterVersionName == null) {
 
 android {
     namespace = "com.wakeforgelabs.pushupalarm"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.0.12077973"
 
     compileOptions {
+        coreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -39,7 +40,7 @@ android {
     defaultConfig {
         applicationId = "com.wakeforgelabs.pushupalarm"
         minSdk = 21
-        targetSdk = 35
+        targetSdk = 36
         versionCode = flutterVersionCode.toInteger()
         versionName = flutterVersionName
     }
@@ -58,5 +59,6 @@ flutter {
 }
 
 dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.24"
 }
