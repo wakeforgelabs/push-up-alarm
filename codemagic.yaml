@@ -13,6 +13,22 @@ workflows:
       cache_paths:
         - ~/.gradle/caches
     scripts:
+      - name: Force Java 17 for Gradle
+        script: |
+          echo "Available JDKs:"
+          ls /Library/Java/JavaVirtualMachines/ || ls /usr/lib/jvm/ || true
+          java -version || true
+          # Codemagic macOS images ship several JDKs; pick Java 17 explicitly
+          # because Gradle 8.11.1 cannot run on Java 25 (needs Gradle 9.1+).
+          if [ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]; then export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home";
+          elif [ -d "/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home" ]; then export JAVA_HOME="/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home";
+          elif [ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]; then export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64";
+          elif [ -d "/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.16-8/x64" ]; then export JAVA_HOME="/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.16-8/x64";
+          fi
+          echo "JAVA_HOME=$JAVA_HOME"
+          export JAVA_HOME
+          flutter config --jdk-dir="$JAVA_HOME" || true
+          java -version
       - name: Get Flutter packages
         script: flutter pub get
       - name: Make gradlew executable
@@ -20,7 +36,14 @@ workflows:
       - name: Analyze
         script: flutter analyze || true
       - name: Build release APK
-        script: flutter build apk --release
+        script: |
+          if [ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]; then export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home";
+          elif [ -d "/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home" ]; then export JAVA_HOME="/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home";
+          elif [ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]; then export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64";
+          fi
+          echo "JAVA_HOME=$JAVA_HOME"
+          java -version || true
+          flutter build apk --release
     artifacts:
       - build/app/outputs/flutter-apk/app-release.apk
     publishing:
