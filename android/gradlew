@@ -27,7 +27,12 @@ DIST_NAME="${DIST_FILE%.zip}"
 GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
 INSTALL_DIR="$GRADLE_USER_HOME/wrapper/dists/$DIST_NAME"
 
-if [ ! -x "$INSTALL_DIR/$DIST_NAME/bin/gradle" ]; then
+# NOTE: the -all.zip extracts to a folder named gradle-8.11.1 (without
+# the -all suffix), not gradle-8.11.1-all. The previous version used
+# $DIST_NAME for both the extracted folder and the gradle binary path,
+# so `mv tmp/gradle-8.11.1-all/*` failed with "No such file or
+# directory" on every CI run. Detect the real extracted folder instead.
+if [ ! -x "$INSTALL_DIR/bin/gradle" ]; then
   echo "gradlew: downloading $DISTRIBUTION_URL ..." >&2
   mkdir -p "$INSTALL_DIR"
   TMP_ZIP="$INSTALL_DIR/$DIST_FILE.download"
@@ -38,8 +43,13 @@ if [ ! -x "$INSTALL_DIR/$DIST_NAME/bin/gradle" ]; then
   fi
   mkdir -p "$INSTALL_DIR/tmp"
   unzip -q -o "$TMP_ZIP" -d "$INSTALL_DIR/tmp"
-  mv "$INSTALL_DIR/tmp/$DIST_NAME"/* "$INSTALL_DIR/"
+  EXTRACTED_DIR=$(find "$INSTALL_DIR/tmp" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+  if [ -z "$EXTRACTED_DIR" ]; then
+    echo "gradlew: could not find extracted Gradle folder in $INSTALL_DIR/tmp" >&2
+    exit 1
+  fi
+  mv "$EXTRACTED_DIR"/* "$INSTALL_DIR/"
   rm -rf "$INSTALL_DIR/tmp" "$TMP_ZIP"
 fi
 
-exec "$INSTALL_DIR/$DIST_NAME/bin/gradle" "$@"
+exec "$INSTALL_DIR/bin/gradle" "$@"
