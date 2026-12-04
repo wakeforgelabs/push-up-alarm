@@ -76,6 +76,9 @@ class AlarmItem {
     return '$h:$m $ap';
   }
 
+  /// Time in the user's chosen format (Settings: 12h / 24h).
+  String timeDisplay(bool use24Hour) => use24Hour ? time24 : timeLabel;
+
   String get repeatLabel {
     if (weekdays.isEmpty) return 'Every day';
     final set = weekdays.toSet();
