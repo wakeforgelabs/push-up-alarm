@@ -39,6 +39,14 @@ class VoiceCoach {
     }
   }
 
+  /// Change the voice language at runtime (Settings: hi-IN / en-IN).
+  Future<void> setLanguage(String lang) async {
+    try {
+      final ok = await _tts.setLanguage(lang);
+      if (ok != 1) await _tts.setLanguage('en-IN');
+    } catch (_) {}
+  }
+
   Future<void> stop() async {
     try {
       await _tts.stop();

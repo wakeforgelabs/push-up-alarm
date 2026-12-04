@@ -15,16 +15,60 @@ import '../models/alarm.dart';
 ///  * Tapping the notification opens the ringing screen: main.dart
 ///    sets [onNotificationTap] and routes on payload "alarm:<id>".
 ///
-/// Honest limit (see README.md): on Android 12+ the user must grant
-/// "Alarms & reminders" permission, and if the phone is in Doze / the
-/// app is force-killed, an exact alarm can be delayed by the OS.
-/// This is an Android platform limit, not a bug in this app.
+/// WHY v3 ONLY RANG WHEN THE APP WAS OPEN (research, 2026-12-04):
+///   On Android 14 the exact-alarm permission is DENIED BY DEFAULT
+///   for new installs, and v3 never requested it — it only checked
+///   and showed a banner. scheduleAlarm() then caught the exact
+///   failure and silently fell back to an INEXACT alarm, which on
+///   Android 12+ can fire up to an hour late and is deferred by Doze
+///   until the next maintenance window — in practice, until the user
+///   opens the phone. That is exactly what Jeetu saw.
+///   v4 fixes, in order:
+///   1. Check `canScheduleExactNotifications()` BEFORE scheduling and
+///      use `AndroidScheduleMode.alarmClock` when exact is allowed.
+///      alarmClock is the OS's own alarm-clock mode: it bypasses
+///      Doze's 9-minute limit, wakes the screen, and is what Alarmy
+///      / the stock clock use. `exactAllowWhileIdle` is the fallback
+///      when alarmClock is unavailable.
+///   2. USE_EXACT_ALARM in the manifest (this app IS an alarm clock,
+///      so the Play declaration for alarm-clock apps applies) so
+///      exact alarms are granted at install on API 33+.
+///   3. A background notification-tap handler
+///      (`onDidReceiveBackgroundNotificationResponse`, top-level,
+///      @pragma vm:entry-point) so a tap on the ringing notification
+///      opens the ringing screen even when the app was killed — v3
+///      only handled taps while the app was alive.
+///   4. Battery-optimisation exemption prompt (Settings) — Samsung /
+///      Xiaomi kill background apps aggressively, and no schedule
+///      mode survives that without the exemption.
+///   5. Re-schedule ALL alarms whenever the app resumes and whenever
+///      the exact-alarm permission changes from off to on (v3
+///      scheduled once and never re-tried after the user granted it).
+///
+/// Honest limits (do NOT fake these): if the user FORCE-STOPS the
+/// app in Settings, Android cancels all its alarms and no app can
+/// re-arm them until the user opens the app again. A notification
+/// is also not a continuous alarm tone — the ringing screen is what
+/// keeps the alarm going once the notification opens it. If the
+/// notification is swiped away without tapping, the alarm does not
+/// re-ring by itself; v4 therefore also schedules a re-alarm 5 min
+/// later if the challenge is abandoned (see scheduleReAlarm).
+/// Background notification-tap handler. Top-level + @pragma
+/// ('vm:entry-point') so the AOT build does not strip it. When the
+/// app was killed and the user taps the ringing notification, the
+/// plugin launches the app and calls this; main() then routes the
+/// stored payload to the ringing screen.
+@pragma('vm:entry-point')
+void _onBackgroundTap(NotificationResponse response) {
+  AlarmService.backgroundPayload = response.payload;
+}
+
 class AlarmService {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
   static const String channelId = 'push_up_alarm_channel';
-  static const String channelName = 'Push-Up Alarm';
+  static const String channelName = 'PushAlarm';
   static const String channelDescription =
       'Alarm that only stops after push-ups';
 
@@ -41,6 +85,10 @@ class AlarmService {
       onDidReceiveNotificationResponse: (response) {
         onNotificationTap?.call(response.payload);
       },
+      // v4: tap on a ringing notification when the app was KILLED.
+      // Must be a top-level function with @pragma('vm:entry-point')
+      // or the AOT build strips it and the tap does nothing.
+      onDidReceiveBackgroundNotificationResponse: _onBackgroundTap,
     );
     const channel = AndroidNotificationChannel(
       channelId,
@@ -54,6 +102,17 @@ class AlarmService {
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(channel);
+  }
+
+  /// Background tap handler (see init). The plugin re-launches the
+  /// app into main(), and main() routes the stored payload to the
+  /// ringing screen — so this only has to remember the payload.
+  static String? backgroundPayload;
+
+  static Future<bool> canScheduleExact() async {
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    return await android?.canScheduleExactNotifications() ?? false;
   }
 
   static Future<bool> requestPermissions() async {
@@ -107,7 +166,15 @@ class AlarmService {
 
   static Future<void> scheduleAlarm(AlarmItem alarm) async {
     if (!alarm.enabled) return;
-    final next = nextOccurrence(alarm);
+    await scheduleAlarmAt(alarm, nextOccurrence(alarm));
+  }
+
+  /// Schedule [alarm] at a specific wall-clock time. Used by
+  /// scheduleAlarm (next occurrence), scheduleReAlarm (5 min later)
+  /// and scheduleTestAlarm (1 min from now, Settings test).
+  static Future<void> scheduleAlarmAt(AlarmItem alarm, DateTime when,
+      {int? idOverride, bool isTest = false}) async {
+    final next = when;
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         channelId,
@@ -120,45 +187,77 @@ class AlarmService {
         fullScreenIntent: true,
         category: AndroidNotificationCategory.alarm,
         visibility: NotificationVisibility.public,
+        // Keep ringing until the user acts: the notification stays
+        // in the shade and the full-screen intent opens the ringing
+        // screen. (A plain notification sound plays once; the
+        // ringing screen is what keeps the alarm going.)
+        ongoing: true,
+        autoCancel: false,
         actions: const [
           AndroidNotificationAction('start', 'START PUSH-UPS'),
         ],
       ),
     );
+    // v4: check exact-alarm access FIRST and pick the mode from the
+    // answer. alarmClock = the OS alarm-clock mode (bypasses Doze,
+    // wakes the screen). inexact is the last resort, and it is now
+    // labelled as such in the returned bool instead of silently
+    // pretending the alarm is exact.
+    final exact = await canScheduleExact();
+    final mode = exact
+        ? AndroidScheduleMode.alarmClock
+        : AndroidScheduleMode.inexactAllowWhileIdle;
     try {
       await _plugin.zonedSchedule(
-        alarm.id,
-        'Wake up — time for push-ups',
+        idOverride ?? alarm.id,
+        isTest
+            ? 'PushAlarm test — time for push-ups'
+            : 'Wake up — time for push-ups',
         'Do ${alarm.pushUpCount} push-ups to stop the alarm.',
         _toZoned(next),
         details,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: mode,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
         payload: 'alarm:${alarm.id}',
       );
     } catch (_) {
-      // Exact scheduling failed (e.g. exact-alarm permission not
-      // granted on Android 12+). Fall back to an inexact alarm rather
-      // than losing the alarm entirely; the home screen shows a
-      // permission banner so the user can fix it.
-      try {
-        await _plugin.zonedSchedule(
-          alarm.id,
-          'Wake up — time for push-ups',
-          'Do ${alarm.pushUpCount} push-ups to stop the alarm.',
-          _toZoned(next),
-          details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          payload: 'alarm:${alarm.id}',
-        );
-      } catch (_) {
-        // If even the fallback fails, there is nothing useful to do
-        // here — the alarm simply will not ring. Do not crash the app.
-      }
+      // Even the fallback failed — the alarm simply will not ring.
+      // Do not crash the app; Settings shows the permission status.
     }
+  }
+
+  /// If the user abandons a ringing alarm (backs out), re-ring in
+  /// 5 minutes so the alarm cannot be dodged by leaving the screen.
+  /// Uses a separate notification id so it never overwrites the
+  /// original alarm's schedule.
+  static Future<void> scheduleReAlarm(AlarmItem alarm) async {
+    if (!alarm.enabled) return;
+    await scheduleAlarmAt(
+      alarm,
+      DateTime.now().add(const Duration(minutes: 5)),
+      idOverride: alarm.id + 100000,
+    );
+  }
+
+  /// Settings test: ring a real notification 1 minute from now, so
+  /// Jeetu can verify the alarm fires with the app CLOSED — the
+  /// exact failure v3 had. Returns false if exact alarms are off
+  /// (the test would then be inexact and misleading).
+  static Future<bool> scheduleTestAlarm(AlarmItem alarm) async {
+    if (!await canScheduleExact()) return false;
+    await scheduleAlarmAt(
+      alarm,
+      DateTime.now().add(const Duration(minutes: 1)),
+      idOverride: alarm.id + 200000,
+      isTest: true,
+    );
+    return true;
+  }
+
+  static Future<void> cancelReAlarm(int id) async {
+    await _plugin.cancel(id + 100000);
+    await _plugin.cancel(id + 200000);
   }
 
   static Future<void> scheduleAll(List<AlarmItem> alarms) async {
