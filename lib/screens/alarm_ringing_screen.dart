@@ -26,8 +26,13 @@ import '../theme/app_theme.dart';
 ///     and dropped immediately.
 ///   * If the camera cannot start (no permission, dark room, no camera)
 ///     and Tap Counting backup is on, the screen falls back to the tap
-///     area instead of blocking the alarm. Tap counting is DISABLED
-///     while the camera is running, so tapping cannot cheat the count.
+///     area instead of blocking the alarm. If tap backup is OFF, the
+///     alarm does NOT silently switch to tap mode — it shows a manual
+///     "Use tap instead" override button, so the alarm stays stoppable
+///     without contradicting the user's setting.
+///   * Tap counting is DISABLED while the camera is running, so tapping
+///     cannot cheat the count. Reps are also NOT counted during the
+///     Get Ready / 3-2-1 countdown — only after "Go".
 class AlarmRingingScreen extends StatefulWidget {
   final AlarmItem alarm;
   const AlarmRingingScreen({super.key, required this.alarm});
@@ -93,15 +98,27 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
         _voice.speak(ev.feedback);
       }
     };
-    _camera.onRep = () => _counter.cameraRep();
+    // FAIL 1 fix: guard at call time with LIVE state. The camera
+    // service can fire onRep at any moment (including during the
+    // Get Ready / 3-2-1 countdown, or after the user switched to tap
+    // mode), so a bare `_counter.cameraRep()` call would count reps
+    // before "Go" and double-count in tap mode. A captured bool would
+    // go stale; these fields are read fresh on every callback.
+    _camera.onRep = () {
+      if (!mounted) return;
+      if (!_started || _countdown > 0 || _tapMode || _done) return;
+      _counter.cameraRep();
+    };
+    // FAIL 4 fix: respect the tap-backup toggle. If tap backup is off,
+    // do NOT silently force tap mode — show the manual override
+    // button instead (see build). The alarm stays stoppable without
+    // contradicting the user's setting.
     _camera.onError = (message) {
       if (!mounted) return;
       setState(() {
         _cameraFailed = true;
         _feedback = message;
-        // Fall back to tap counting instead of blocking the alarm —
-        // even if tap backup was off, the alarm must stay stoppable.
-        _tapMode = true;
+        if (widget.alarm.tapBackup) _tapMode = true;
       });
     };
     final ok = await _camera.start();
@@ -110,7 +127,7 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
     if (!ok) {
       setState(() {
         _cameraFailed = true;
-        _tapMode = true;
+        if (widget.alarm.tapBackup) _tapMode = true;
       });
     }
   }
@@ -130,16 +147,37 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
       setState(() => _countdown -= 1);
       if (_countdown <= 0) {
         timer.cancel();
+        // Fresh evaluator state at "Go": any pose seen during the
+        // countdown must not leave the rep detector mid-rep, or the
+        // first real rep after "Go" could be missed.
+        _camera.evaluator.reset();
         _voice.speak('Go');
       }
     });
   }
 
-  /// Switch to tap counting by hand (only when the camera is not
-  /// running, or it failed). While the camera runs, taps do nothing.
-  void _useTapInstead() {
-    if (!widget.alarm.tapBackup) return;
+  /// Switch to tap counting by hand.
+  ///
+  /// FAIL 2 fix: stop the camera FIRST (await _camera.stop(), which
+  /// sets the service's _running flag false so no more onRep can
+  /// fire) before enabling tap mode. Previously the camera kept
+  /// running after the switch, so one rep could count twice — once
+  /// by camera, once by tap — and tap-cheating while the camera ran
+  /// was possible. onRep is additionally guarded with !_tapMode
+  /// (see _startCamera), so even a late in-flight frame cannot
+  /// double-count.
+  ///
+  /// [force] is only for the manual override shown when the camera
+  /// failed and tap backup is OFF (FAIL 4): it lets the user stop
+  /// the alarm by hand without silently overriding their setting
+  /// in the normal path.
+  Future<void> _useTapInstead({bool force = false}) async {
+    if (!force && !widget.alarm.tapBackup) return;
+    if (_tapMode) return;
+    await _camera.stop();
+    if (!mounted) return;
     setState(() {
+      _cameraRunning = false;
       _tapMode = true;
       _feedback = 'Tap counting — tap for every rep';
     });
@@ -557,6 +595,60 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
                   ),
                 ),
               const SizedBox(height: 12),
+              // FAIL 4: camera failed and tap backup is OFF — do not
+              // silently switch to tap mode. Explain, and offer a
+              // manual override so the alarm stays stoppable.
+              if (_cameraFailed && !_tapMode)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF15151C),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: const Color(0xFFFFB300).withOpacity(0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.videocam_off,
+                              color: Color(0xFFFFB300)),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Camera failed — tap backup is off for this alarm.',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Tap counting will only be used if you choose it '
+                        'below, so the alarm stays stoppable without '
+                        'overriding your setting.',
+                        style: TextStyle(
+                            color: Colors.white70, fontSize: 13),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton(
+                          onPressed: () =>
+                              _useTapInstead(force: true),
+                          child: const Text(
+                              'Use tap instead (manual override)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (_cameraFailed && !_tapMode) const SizedBox(height: 12),
               const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
