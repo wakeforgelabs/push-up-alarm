@@ -203,7 +203,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Trash icon or swipe-left — always asks first.
   Future<void> _askDelete(AlarmItem alarm) async {
-    if (await confirmDeleteAlarm(context, alarm)) {
+    if (await confirmDeleteAlarm(context, alarm, use24Hour: _use24Hour)) {
       await _delete(alarm);
     }
   }
@@ -386,7 +386,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: const Icon(Icons.delete, color: Colors.white),
             ),
             // Swipe-left asks first — a swipe alone never deletes.
-            confirmDismiss: (_) => confirmDeleteAlarm(context, alarm),
+            confirmDismiss: (_) =>
+                confirmDeleteAlarm(context, alarm, use24Hour: _use24Hour),
             onDismissed: (_) => _delete(alarm),
             child: AlarmCard(
               alarm: alarm,
