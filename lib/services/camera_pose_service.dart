@@ -20,8 +20,11 @@ import 'pose_evaluator.dart';
 ///
 /// Honest limit: ML Kit needs a real camera and decent light. In a dark
 /// room, or if the camera permission is denied, [start] fails and the
-/// ringing screen falls back to the tap-counting backup (see
-/// AlarmRingingScreen) instead of blocking the alarm.
+/// ringing screen falls back to the tap-counting backup only if that
+/// backup is on for the alarm — otherwise it offers a manual tap
+/// override (see AlarmRingingScreen) instead of blocking the alarm.
+/// Camera rotation: the real sensor orientation is passed to ML Kit
+/// (see [_sensorOrientation]), never hardcoded to 0°.
 class CameraPoseService {
   final PoseEvaluator evaluator = PoseEvaluator();
 
@@ -38,6 +41,12 @@ class CameraPoseService {
   PoseDetector? _detector;
   bool _busy = false;
   bool _running = false;
+  // FAIL 3 fix: real sensor orientation of the camera in use
+  // (e.g. 90° for the back camera on most phones), captured in
+  // start(). Previously rotation was hardcoded to 0°, so in the
+  // intended side placement the landmarks came back in a rotated
+  // frame and the "chest lowered" check could never trigger.
+  int _sensorOrientation = 0;
   DateTime _lastPoseAt = DateTime.now();
 
   CameraController? get controller => _controller;
@@ -57,6 +66,7 @@ class CameraPoseService {
         orElse: () => cameras.first,
       );
       _detector = PoseDetector(options: PoseDetectorOptions());
+      _sensorOrientation = back.sensorOrientation;
       _controller = CameraController(
         back,
         ResolutionPreset.medium,
@@ -92,7 +102,19 @@ class CameraPoseService {
         return;
       }
       _lastPoseAt = DateTime.now();
-      final frame = _poseToFrame(poses.first, image.width, image.height);
+      // ML Kit returns landmarks in the upright (rotation-corrected)
+      // image space, so for a 90°/270° sensor rotation the upright
+      // frame's width/height are swapped relative to the raw sensor
+      // frame. Normalise against the upright dimensions, or the
+      // landmarks would be stretched and the evaluator's geometry
+      // would be wrong.
+      final rotated =
+          _sensorOrientation == 90 || _sensorOrientation == 270;
+      final frame = _poseToFrame(
+        poses.first,
+        rotated ? image.height : image.width,
+        rotated ? image.width : image.height,
+      );
       final ev = evaluator.evaluate(frame);
       onEvaluation?.call(ev);
       if (ev.repCompleted) onRep?.call();
@@ -105,8 +127,11 @@ class CameraPoseService {
 
   /// ML Kit's own example pattern: concatenate the YUV planes and let
   /// the native detector read them with the image's own format/rotation.
-  /// Angles are rotation-invariant, so the evaluator works in any
-  /// consistent orientation.
+  /// FAIL 3 fix: pass the camera's real sensor orientation through
+  /// InputImageRotationValue.fromRawValue(...) instead of hardcoding
+  /// rotation0deg. The elbow/back angle checks in the evaluator are
+  /// rotation-invariant, but the landmark coordinates themselves are
+  /// only correct if ML Kit knows the true rotation.
   InputImage? _toInputImage(CameraImage image) {
     try {
       final builder = BytesBuilder();
@@ -116,9 +141,12 @@ class CameraPoseService {
       final bytes = builder.takeBytes();
       final format = InputImageFormatValue.fromRawValue(image.format.raw) ??
           InputImageFormat.nv21;
+      final rotation =
+          InputImageRotationValue.fromRawValue(_sensorOrientation) ??
+              InputImageRotation.rotation0deg;
       final metadata = InputImageMetadata(
         size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: InputImageRotation.rotation0deg,
+        rotation: rotation,
         format: format,
         bytesPerRow: image.planes.first.bytesPerRow,
       );

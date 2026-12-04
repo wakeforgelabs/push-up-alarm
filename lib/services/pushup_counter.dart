@@ -3,23 +3,28 @@ import 'package:sensors_plus/sensors_plus.dart';
 
 /// Push-up counting — honest, reliable methods only.
 ///
-/// PRIMARY (default, reliable): TAP counting.
-///   Put the phone on the floor, face up, under your chest.
-///   Each push-up, tap the screen with your nose / chin / hand.
-///   One tap = one push-up. No false counts, no missed reps.
+/// PRIMARY (v3, when camera counting is on): CAMERA / ML pose
+///   detection. The phone sits on the floor to the side, 1.5–2 m
+///   away, and CameraPoseService + PoseEvaluator count +1 only on a
+///   FULL correct rep (down elbow <90° with chest lowered, then up
+///   elbow >160° with a straight back). Half reps never count.
+///   Camera reps arrive here via cameraRep() (debounced 600 ms).
+///   It needs decent light and the full body in frame — in a dark
+///   bedroom it can miss reps, which is why the tap backup exists.
+///   Frames are processed on-device and dropped; nothing is uploaded.
+///
+/// BACKUP (reliable): TAP counting.
+///   Tap the big tap area for every push-up. One tap = one push-up.
 ///   Taps are debounced at 300 ms: a real push-up takes longer than
-///   that, so a double-tap from one rep never counts twice.
+///   that, so a double-tap from one rep never counts twice. Tap is
+///   DISABLED while the camera is running, so tapping cannot cheat.
 ///
 /// SECONDARY (optional, experimental): ACCELEROMETER counting.
 ///   The phone's accelerometer watches the up-down motion while the
 ///   phone rests on the floor. A rep is counted when the Z-axis
 ///   acceleration dips and recovers past a threshold. It can miscount
 ///   if the phone slides or the floor vibrates, so it is off by default
-///   and the tap count is always shown alongside it.
-///
-/// NO camera / ML pose detection is included. That needs a heavy
-/// on-device ML model, camera permission while the phone is face-down,
-/// and is unreliable in a dark bedroom at 6 AM. See README.md.
+///   and the tap count is always shown alongside it. See README.md.
 class PushUpCounter {
   final int target;
   final void Function(int count) onCount;

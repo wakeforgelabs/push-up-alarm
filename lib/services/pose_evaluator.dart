@@ -8,8 +8,13 @@ import 'dart:math' as math;
 /// (x right, y down) with a 0..1 likelihood each.
 ///
 /// A rep counts +1 ONLY on a full, correct push-up:
-///   down: elbow angle < 90° AND chest lowered (shoulder y drops
-///         below the shoulder y seen at the top of the rep)
+///   down: elbow angle < 90° AND chest lowered — measured as the
+///         shoulder–wrist distance shrinking to < 85% of the distance
+///         at the top of the rep (arm straight = far, arm bent =
+///         chest near the floor). This is a Euclidean distance, so it
+///         is rotation-invariant: it works whether the camera image
+///         is upright or rotated 90°, unlike a shoulder.y test,
+///         which assumes "down" is always +y in the image.
 ///   up:   elbow angle > 160° AND back straight (shoulder–hip–knee
 ///         angle > 150°)
 /// A half rep (elbow never goes below 90°) never enters the "down"
@@ -74,11 +79,23 @@ class PoseEvaluator {
   static const Duration minRepInterval = Duration(milliseconds: 400);
 
   RepPhase _phase = RepPhase.up;
-  double? _topShoulderY; // shoulder y at the top of the current rep.
+  // Shoulder–wrist distance at the top of the current rep (arm
+  // straight). The "chest lowered" test compares against this, so it
+  // does not depend on which way is "down" in the image frame.
+  double? _topArmDist;
   DateTime _lastRepAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _feedback = 'Position yourself in camera view to start';
 
   RepPhase get phase => _phase;
+
+  /// Euclidean distance between two landmarks (normalised coords).
+  /// Rotation-invariant: a distance does not depend on which image
+  /// axis is "down".
+  static double distance(PoseLandmark a, PoseLandmark b) {
+    final dx = a.x - b.x;
+    final dy = a.y - b.y;
+    return math.sqrt(dx * dx + dy * dy);
+  }
 
   /// Angle (degrees) at [b] between a–b and c–b. 180° = straight arm.
   static double angleAt(
@@ -115,12 +132,17 @@ class PoseEvaluator {
 
     final elbowAngle = angleAt(shoulder, elbow, wrist);
     final backAngle = angleAt(shoulder, hip, knee);
-    _topShoulderY ??= shoulder.y;
+    // Shoulder–wrist distance: ~2 arm-lengths at the top (arm
+    // straight), ~1.41 at the bottom (elbow 90°), so < 85% of the
+    // top distance means the chest is genuinely lowered — in any
+    // image orientation. (The old shoulder.y test failed when the
+    // camera frame was rotated 90° in the intended side placement.)
+    final armDist = distance(shoulder, wrist);
+    _topArmDist ??= armDist;
 
     var rep = false;
     if (_phase == RepPhase.up) {
-      // Chest lowered = shoulder y clearly below the top position.
-      final lowered = shoulder.y > (_topShoulderY! + 0.04);
+      final lowered = armDist < _topArmDist! * 0.85;
       if (elbowAngle < downElbowDeg && lowered) {
         _phase = RepPhase.down;
         _feedback = 'Good form — ab upar jao';
@@ -137,7 +159,7 @@ class PoseEvaluator {
           rep = true;
           _lastRepAt = at;
           _phase = RepPhase.up;
-          _topShoulderY = shoulder.y;
+          _topArmDist = armDist;
           _feedback = 'Good form';
         } else if (backAngle <= straightBackDeg) {
           _feedback = 'Back straight rakho';
@@ -157,7 +179,7 @@ class PoseEvaluator {
 
   void reset() {
     _phase = RepPhase.up;
-    _topShoulderY = null;
+    _topArmDist = null;
     _lastRepAt = DateTime.fromMillisecondsSinceEpoch(0);
     _feedback = 'Position yourself in camera view to start';
   }
