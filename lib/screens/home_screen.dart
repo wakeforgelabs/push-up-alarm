@@ -3,23 +3,27 @@ import '../models/alarm.dart';
 import '../services/alarm_service.dart';
 import '../services/permission_service.dart';
 import '../services/storage_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/alarm_card.dart';
+import 'leaderboard_screen.dart';
+import 'menu_screen.dart';
 import 'set_alarm_screen.dart';
 import 'stats_screen.dart';
 
-/// Home — the screen the user sees every morning.
+/// Home shell v3 — UI v2 (approved preview).
 ///
-/// Layout (top to bottom, 8pt grid, 16dp side margins):
-///   1. "Next alarm" hero — ONE dominant element: the huge time,
-///      "Tomorrow · 6:30 AM", and "Rings in 7h 12m". Nothing else
-///      competes with it. This is the hierarchy Alarmy / Google Clock
-///      use: the next ring is the whole point of opening the app.
-///   2. Permission banner — only when something is missing. Hidden
-///      otherwise; a healthy app shows no warnings.
-///   3. Alarm list — dense rows, not big cards. Time is the biggest
-///      thing in each row. Swipe left to delete, tap to edit.
-///   4. Bottom navigation (Alarm / Stats) + one FAB: "Add alarm".
-///      One screen, one job.
+/// Bottom nav: Alarms / Progress / Ranks / Menu. Centre + button on the
+/// Alarms tab (big red/orange circle, floating above the nav).
+/// Alarms tab: "Alarms — N" header, dark cards with orange border, big
+/// 24h time, chips, "Next: in …", toggle + trash on every card.
+///
+/// FIX warning (exact alarms) — the rule Jeetu asked for:
+///   * The banner + FIX button exist ONLY while the exact-alarm
+///     permission is OFF.
+///   * When the user turns it on in Settings and comes back, the app
+///     re-checks (on resume AND after returning from Settings) and the
+///     banner hides automatically. No FIX button remains.
+///   * A healthy app shows no warning at all.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -27,66 +31,70 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _storage = StorageService();
   List<AlarmItem> _alarms = [];
   int _streak = 0;
   int _totalPushUps = 0;
-  int _dailyGoal = 10;
   int _tab = 0;
-  String? _permissionMessage;
+  bool? _exactAlarmOk; // null = not checked yet.
   bool _permissionChecked = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _checkPermissions();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back from Settings (or anywhere) — re-check so the FIX
+    // banner hides the moment exact alarms are turned on.
+    if (state == AppLifecycleState.resumed) _checkExactAlarm();
   }
 
   Future<void> _load() async {
     final alarms = await _storage.loadAlarms();
     final streak = await _storage.loadStreak();
     final total = await _storage.loadTotalPushUps();
-    final goal = await _storage.loadDailyGoal();
     if (!mounted) return;
     setState(() {
       _alarms = alarms;
       _streak = streak;
       _totalPushUps = total;
-      _dailyGoal = goal;
     });
   }
 
   Future<void> _checkPermissions() async {
-    // Ask once, on first launch. If the user denies, we do not ask
-    // again on every open — the banner below is the only reminder.
     final granted = await PermissionService.notificationsGranted();
     if (!granted) {
       await PermissionService.requestNotifications();
     }
-    final message = await PermissionService.missingPermissionMessage();
+    await _checkExactAlarm();
+  }
+
+  Future<void> _checkExactAlarm() async {
+    final ok = await PermissionService.exactAlarmGranted();
     if (!mounted) return;
     setState(() {
-      _permissionMessage = message;
+      _exactAlarmOk = ok;
       _permissionChecked = true;
     });
   }
 
-  Future<void> _fixPermissions() async {
-    final notif = await PermissionService.notificationsGranted();
-    if (!notif) {
-      final ok = await PermissionService.requestNotifications();
-      if (!ok) {
-        // The user said no twice — Android now requires Settings.
-        await PermissionService.openExactAlarmSettings();
-      }
-    } else {
-      await PermissionService.openExactAlarmSettings();
-    }
-    final message = await PermissionService.missingPermissionMessage();
-    if (!mounted) return;
-    setState(() => _permissionMessage = message);
+  /// FIX: open system Settings, then re-check. The banner hides itself
+  /// once the permission is on — the user never has to dismiss it.
+  Future<void> _fixExactAlarm() async {
+    await PermissionService.openExactAlarmSettings();
+    await _checkExactAlarm();
   }
 
   Future<void> _save(List<AlarmItem> alarms) async {
@@ -115,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
           SnackBar(
             content: Text(
               'Alarm set for ${result.dayWord(AlarmService.nextOccurrence(result))} '
-              '${result.timeLabel} — ${AlarmItem.ringsInLabel(AlarmService.nextOccurrence(result))}.',
+              '${result.time24} — ${AlarmItem.ringsInLabel(AlarmService.nextOccurrence(result))}.',
             ),
           ),
         );
@@ -137,12 +145,12 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
-    // null = cancelled, or deleted via onDelete (storage already updated).
     if (result == null) {
       await _load();
       return;
     }
-    final updated = _alarms.map((a) => a.id == result.id ? result : a).toList();
+    final updated =
+        _alarms.map((a) => a.id == result.id ? result : a).toList();
     await _save(updated);
   }
 
@@ -160,7 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Alarm ${alarm.timeLabel} deleted'),
+          content: Text('Alarm ${alarm.time24} deleted'),
           action: SnackBarAction(
             label: 'UNDO',
             onPressed: () async {
@@ -172,27 +180,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<bool> _confirmDelete(AlarmItem alarm) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete alarm?'),
-        content: Text(
-          '${alarm.timeLabel} · ${alarm.repeatLabel} will not ring again.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('KEEP IT'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('DELETE'),
-          ),
-        ],
-      ),
-    );
-    return confirmed ?? false;
+  /// Trash icon or swipe-left — always asks first.
+  Future<void> _askDelete(AlarmItem alarm) async {
+    if (await confirmDeleteAlarm(context, alarm)) {
+      await _delete(alarm);
+    }
   }
 
   Future<void> _testRing(AlarmItem alarm) async {
@@ -204,19 +196,49 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final enabled = _alarms.where((a) => a.enabled).toList()
-      ..sort((a, b) => AlarmService.nextOccurrence(a)
-          .compareTo(AlarmService.nextOccurrence(b)));
-    final next = enabled.isNotEmpty ? enabled.first : null;
-    final nextTime =
-        next != null ? AlarmService.nextOccurrence(next) : null;
 
-    final body = _tab == 0
-        ? _buildAlarmTab(theme, scheme, next, nextTime)
-        : const StatsScreen(embedded: true);
+    Widget body;
+    switch (_tab) {
+      case 1:
+        body = const StatsScreen(embedded: true);
+        break;
+      case 2:
+        body = const LeaderboardScreen(embedded: true);
+        break;
+      case 3:
+        body = const MenuScreen(embedded: true);
+        break;
+      default:
+        body = _buildAlarmTab(theme, scheme);
+    }
 
     return Scaffold(
       body: SafeArea(child: body),
+      floatingActionButton: _tab == 0
+          ? Container(
+              width: 64,
+              height: 64,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppTheme.primaryGradient,
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x66EF1C1A),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: FloatingActionButton(
+                onPressed: _openAdd,
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                tooltip: 'Add alarm',
+                child: const Icon(Icons.add, size: 32, color: Colors.white),
+              ),
+            )
+          : null,
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
@@ -227,33 +249,35 @@ class _HomeScreenState extends State<HomeScreen> {
             label: 'Alarms',
           ),
           NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart),
-            label: 'Stats',
+            icon: Icon(Icons.trending_up_outlined),
+            selectedIcon: Icon(Icons.trending_up),
+            label: 'Progress',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.emoji_events_outlined),
+            selectedIcon: Icon(Icons.emoji_events),
+            label: 'Ranks',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.menu),
+            selectedIcon: Icon(Icons.menu),
+            label: 'Menu',
           ),
         ],
       ),
-      floatingActionButton: _tab == 0
-          ? FloatingActionButton.extended(
-              onPressed: _openAdd,
-              icon: const Icon(Icons.add),
-              label: const Text('Add alarm'),
-            )
-          : null,
     );
   }
 
-  Widget _buildAlarmTab(ThemeData theme, ColorScheme scheme, AlarmItem? next,
-      DateTime? nextTime) {
+  Widget _buildAlarmTab(ThemeData theme, ColorScheme scheme) {
+    final showFixBanner = _permissionChecked && _exactAlarmOk == false;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
       children: [
-        // Header: date + streak, small. The hero below is the focus.
         Row(
           children: [
             Text(
-              _todayLabel(),
-              style: theme.textTheme.titleMedium,
+              'Alarms — ${_alarms.length}',
+              style: theme.textTheme.headlineLarge?.copyWith(fontSize: 30),
             ),
             const Spacer(),
             Icon(Icons.local_fire_department,
@@ -265,60 +289,15 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 24),
-        // Hero: the next alarm. One dominant element.
-        if (next != null && nextTime != null) ...[
-          Text(
-            'NEXT ALARM',
-            style: theme.textTheme.labelMedium?.copyWith(
-              letterSpacing: 1.2,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            next.timeLabel,
-            style: theme.textTheme.displayLarge,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${next.dayWord(nextTime)}  ·  ${AlarmItem.ringsInLabel(nextTime)}'
-            '${next.label.isNotEmpty ? '  ·  ${next.label}' : ''}',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurface.withOpacity(0.62),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Icon(Icons.fitness_center,
-                  size: 16, color: scheme.primary),
-              const SizedBox(width: 6),
-              Text(
-                '${next.pushUpCount} push-ups to stop it — no snooze',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ] else ...[
-          Text(
-            'No alarm set',
-            style: theme.textTheme.displayMedium,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Set your first alarm and the push-ups will do the waking up.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurface.withOpacity(0.62),
-            ),
-          ),
-        ],
-        const SizedBox(height: 24),
-        // Permission banner — only when something is missing.
-        if (_permissionChecked && _permissionMessage != null)
+        const SizedBox(height: 8),
+        Text(
+          '$_totalPushUps push-ups done so far',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 16),
+        // FIX banner: ONLY while exact alarms are off. It hides itself
+        // the moment the permission is granted (see _checkExactAlarm).
+        if (showFixBanner)
           Container(
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(12),
@@ -332,31 +311,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 Icon(Icons.warning_amber_rounded,
                     color: scheme.error, size: 20),
                 const SizedBox(width: 8),
-                Expanded(
+                const Expanded(
                   child: Text(
-                    _permissionMessage!,
-                    style: theme.textTheme.bodySmall,
+                    'Exact alarms are off — the alarm may ring late.',
+                    style: TextStyle(fontSize: 13),
                   ),
                 ),
                 TextButton(
-                  onPressed: _fixPermissions,
+                  onPressed: _fixExactAlarm,
                   child: const Text('FIX'),
                 ),
               ],
             ),
           ),
-        // List header: count + total, small and factual.
-        if (_alarms.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              '${_alarms.length} alarm${_alarms.length == 1 ? '' : 's'}'
-              '  ·  $_totalPushUps push-ups done  ·  Goal $_dailyGoal/day',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
         if (_alarms.isEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: 32),
           Center(
             child: Column(
               children: [
@@ -371,23 +340,20 @@ class _HomeScreenState extends State<HomeScreen> {
                       size: 44, color: scheme.primary),
                 ),
                 const SizedBox(height: 16),
-                Text(
-                  'Your mornings start here',
-                  style: theme.textTheme.titleLarge,
-                ),
+                Text('No alarm set', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 4),
                 Text(
-                  'Pick a time, pick your push-ups,\nand the alarm will not let you snooze.',
+                  'Set your first alarm and the push-ups\nwill do the waking up.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurface.withOpacity(0.62),
                   ),
                 ),
                 const SizedBox(height: 16),
-                FilledButton.icon(
+                GradientButton(
+                  label: 'Set your first alarm',
+                  icon: Icons.add,
                   onPressed: _openAdd,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Set your first alarm'),
                 ),
               ],
             ),
@@ -402,56 +368,31 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.only(right: 20),
               decoration: BoxDecoration(
                 color: scheme.error,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: const Icon(Icons.delete, color: Colors.white),
             ),
-            confirmDismiss: (_) => _confirmDelete(alarm),
+            // Swipe-left asks first — a swipe alone never deletes.
+            confirmDismiss: (_) => confirmDeleteAlarm(context, alarm),
             onDismissed: (_) => _delete(alarm),
             child: AlarmCard(
               alarm: alarm,
               onTap: () => _openEdit(alarm),
               onTest: () => _testRing(alarm),
               onToggle: (v) => _toggle(alarm, v),
+              onDelete: () => _askDelete(alarm),
             ),
           ),
         ),
         const SizedBox(height: 16),
         Text(
-          'How it works: set a time — the alarm rings — do your push-ups '
-          'by tapping the screen for each one, phone on the floor — the '
-          'alarm stops only when you finish. Swipe an alarm left to delete it.',
+          'How it works: set a time — the alarm rings — the camera '
+          'counts your push-ups, only full reps count — the alarm stops '
+          'only when you finish. Swipe an alarm left, or tap its trash '
+          'icon, to delete it.',
           style: theme.textTheme.bodySmall,
         ),
       ],
     );
-  }
-
-  String _todayLabel() {
-    final now = DateTime.now();
-    const weekdays = {
-      1: 'Monday',
-      2: 'Tuesday',
-      3: 'Wednesday',
-      4: 'Thursday',
-      5: 'Friday',
-      6: 'Saturday',
-      7: 'Sunday'
-    };
-    const months = {
-      1: 'Jan',
-      2: 'Feb',
-      3: 'Mar',
-      4: 'Apr',
-      5: 'May',
-      6: 'Jun',
-      7: 'Jul',
-      8: 'Aug',
-      9: 'Sep',
-      10: 'Oct',
-      11: 'Nov',
-      12: 'Dec'
-    };
-    return '${weekdays[now.weekday]}, ${months[now.month]} ${now.day}';
   }
 }

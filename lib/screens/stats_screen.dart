@@ -30,6 +30,8 @@ class _StatsScreenState extends State<StatsScreen> {
   int _totalAlarms = 0;
   int _dailyGoal = 10;
   bool _sensorMode = false;
+  bool _cameraCounting = true;
+  bool _tapBackup = true;
   Map<DateTime, int> _daily = {};
   String? _permissionMessage;
 
@@ -46,6 +48,8 @@ class _StatsScreenState extends State<StatsScreen> {
     final alarms = await _storage.loadTotalAlarmsCompleted();
     final goal = await _storage.loadDailyGoal();
     final sensor = await _storage.loadSensorMode();
+    final camera = await _storage.loadCameraCounting();
+    final tap = await _storage.loadTapBackup();
     final daily = await _storage.loadDailyPushUps(days: 7);
     final perm = await PermissionService.missingPermissionMessage();
     if (!mounted) return;
@@ -56,6 +60,8 @@ class _StatsScreenState extends State<StatsScreen> {
       _totalAlarms = alarms;
       _dailyGoal = goal;
       _sensorMode = sensor;
+      _cameraCounting = camera;
+      _tapBackup = tap;
       _daily = daily;
       _permissionMessage = perm;
     });
@@ -107,10 +113,36 @@ class _StatsScreenState extends State<StatsScreen> {
         _sectionTitle(context, 'Counting'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          title: const Text('Camera counting'),
+          subtitle: const Text(
+            'Camera counts only full, correct reps (down elbow <90°, '
+            'up elbow >160°, back straight). On-device only.',
+          ),
+          value: _cameraCounting,
+          onChanged: (v) async {
+            await _storage.setCameraCounting(v);
+            await _load();
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Tap counting backup'),
+          subtitle: const Text(
+            'Tap for each rep if the light is bad or the phone is '
+            'placed wrong. Tap is off while the camera is counting.',
+          ),
+          value: _tapBackup,
+          onChanged: (v) async {
+            await _storage.setTapBackup(v);
+            await _load();
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
           title: const Text('Sensor counting (experimental)'),
           subtitle: const Text(
             'Also count reps from phone movement. Off by default — '
-            'it can miscount if the phone slides. Tap counting always works.',
+            'it can miscount if the phone slides.',
           ),
           value: _sensorMode,
           onChanged: (v) async {
@@ -154,10 +186,10 @@ class _StatsScreenState extends State<StatsScreen> {
           child: const Padding(
             padding: EdgeInsets.all(16),
             child: Text(
-              'Tip: keep the phone on the floor, face up, and tap '
-              'with your nose or chin for each push-up. That is the '
-              'most reliable way to count — no camera needed, works '
-              'in the dark at 6 AM.',
+              'Tip: for camera counting, put the phone on the floor '
+              'to your side, 1.5–2 m away, with your full body in '
+              'frame and good light. Only full reps count — half reps '
+              'do not. In the dark, use the tap backup instead.',
             ),
           ),
         ),

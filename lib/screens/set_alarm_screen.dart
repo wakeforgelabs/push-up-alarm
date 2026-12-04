@@ -1,21 +1,22 @@
 import 'package:flutter/material.dart';
 import '../models/alarm.dart';
 import '../services/alarm_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/alarm_card.dart' show confirmDeleteAlarm;
 import '../widgets/weekday_pills.dart';
 
-const List<int> kPushUpOptions = [5, 10, 15, 20];
-
-/// Set a new alarm, or edit an existing one ([existing] != null).
+/// New / Edit Alarm — UI v2 (approved preview).
 ///
-/// Layout: one job per section, in the order the user decides it.
-///   1. Huge time (tap to change) + "Rings in …" preview — the preview
-///      is the feedback that the time + weekdays are right, including
-///      the midnight edge (00:05 set at 23:50 = "in 15m, Tomorrow").
-///   2. Push-ups — segmented buttons, not a dropdown. 10 is the default.
-///   3. Repeat — single-letter pills (M T W T F S S). None = every day.
-///   4. Label — optional, 24 chars max, with a counter.
-///   5. Save (amber, full width, 56dp) — and, in edit mode, a quiet
-///      Delete text button underneath, with a confirm dialog.
+///   Time (big 24h, tap to change) + "Rings in …" preview
+///   Alarm Name (e.g. WAKEEE UPPP!!!)
+///   Exercise toggle: Push-ups / Squats
+///   Required reps: - / + stepping through 5 / 10 / 15 / 20 / 30
+///   Camera counting toggle (+ tap-counting backup toggle when on)
+///   Difficulty: Easy / Normal / Hard
+///   Repeat: Mo Tu We Th Fr Sa Su (none = every day)
+///   Sound: Rapid Beeps / Gentle Rise / Classic Bell
+///   Save Alarm (red->orange gradient)
+///   Edit mode: trash icon in the top bar — always asks first.
 class SetAlarmScreen extends StatefulWidget {
   final int nextId;
   final AlarmItem? existing;
@@ -34,9 +35,14 @@ class SetAlarmScreen extends StatefulWidget {
 
 class _SetAlarmScreenState extends State<SetAlarmScreen> {
   late TimeOfDay _time;
-  late int _pushUps;
-  late final TextEditingController _labelController;
-  late final Set<int> _weekdays;
+  late TextEditingController _labelController;
+  late Set<int> _weekdays;
+  late ExerciseType _exercise;
+  late int _reps;
+  late bool _cameraCounting;
+  late bool _tapBackup;
+  late Difficulty _difficulty;
+  late String _sound;
 
   @override
   void initState() {
@@ -45,9 +51,15 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
     _time = e != null
         ? TimeOfDay(hour: e.hour, minute: e.minute)
         : TimeOfDay.now();
-    _pushUps = e?.pushUpCount ?? 10;
-    _labelController = TextEditingController(text: e?.label ?? '');
-    _weekdays = e != null ? e.weekdays.toSet() : <int>{};
+    _labelController =
+        TextEditingController(text: e?.label ?? 'WAKEEE UPPP!!!');
+    _weekdays = e != null ? e.weekdays.toSet() : <int>{1, 2, 3, 4, 5, 6, 7};
+    _exercise = e?.exercise ?? ExerciseType.pushUps;
+    _reps = e?.pushUpCount ?? 20;
+    _cameraCounting = e?.cameraCounting ?? true;
+    _tapBackup = e?.tapBackup ?? true;
+    _difficulty = e?.difficulty ?? Difficulty.normal;
+    _sound = e?.sound ?? 'Rapid Beeps';
   }
 
   @override
@@ -63,10 +75,15 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
       id: widget.nextId,
       hour: _time.hour,
       minute: _time.minute,
-      pushUpCount: _pushUps,
+      pushUpCount: _reps,
       label: _labelController.text.trim(),
       weekdays: _weekdays.toList()..sort(),
       enabled: widget.existing?.enabled ?? true,
+      exercise: _exercise,
+      difficulty: _difficulty,
+      cameraCounting: _cameraCounting,
+      tapBackup: _tapBackup,
+      sound: _sound,
     );
   }
 
@@ -79,34 +96,22 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
     if (picked != null) setState(() => _time = picked);
   }
 
+  void _stepReps(int delta) {
+    final options = AlarmItem.allowedPushUps;
+    final i = options.indexOf(_reps);
+    final next = (i + delta).clamp(0, options.length - 1);
+    setState(() => _reps = options[next]);
+  }
+
   void _save() {
     Navigator.pop(context, _currentDraft());
   }
 
   Future<void> _delete() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete alarm?'),
-        content: Text(
-          '${_currentDraft().timeLabel} · ${_currentDraft().repeatLabel} '
-          'will not ring again.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('KEEP IT'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('DELETE'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    await widget.onDelete?.call();
-    if (mounted) Navigator.pop(context);
+    if (await confirmDeleteAlarm(context, _currentDraft())) {
+      await widget.onDelete?.call();
+      if (mounted) Navigator.pop(context);
+    }
   }
 
   @override
@@ -118,12 +123,19 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEdit ? 'Edit alarm' : 'Set alarm'),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(_isEdit ? 'Edit Alarm' : 'New Alarm'),
         actions: [
+          // Trash in the top bar (edit mode). New alarms have nothing
+          // to delete yet, so the icon only appears when editing.
           if (_isEdit)
             IconButton(
               icon: const Icon(Icons.delete_outline),
               tooltip: 'Delete alarm',
+              color: AppTheme.brandRed,
               onPressed: _delete,
             ),
         ],
@@ -131,26 +143,28 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          // 1. Time — huge, tappable, with a live "rings in" preview.
-          Center(
-            child: GestureDetector(
-              onTap: _pickTime,
-              child: Semantics(
-                button: true,
-                label: 'Alarm time, ${_time.format(context)}. Tap to change.',
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(16),
+          _sectionTitle(theme, 'Time'),
+          const SizedBox(height: 8),
+          GestureDetector(
+            onTap: _pickTime,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.access_time,
+                      color: Color(0xFFFFB300), size: 28),
+                  const SizedBox(width: 16),
+                  Text(
+                    draft.time24,
+                    style: theme.textTheme.displayMedium,
                   ),
-                  child: Text(
-                    _time.format(context),
-                    style: theme.textTheme.displayLarge,
-                    textAlign: TextAlign.center,
-                  ),
-                ),
+                  const Spacer(),
+                  const Icon(Icons.chevron_right, color: Colors.white54),
+                ],
               ),
             ),
           ),
@@ -164,36 +178,125 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 24),
+          _sectionTitle(theme, 'Alarm Name'),
           const SizedBox(height: 8),
-          Center(
-            child: Text(
-              'Tap the time to change it',
-              style: theme.textTheme.bodySmall,
+          TextField(
+            controller: _labelController,
+            maxLength: 24,
+            textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(
+              hintText: 'WAKEEE UPPP!!!',
+              prefixIcon: const Icon(Icons.label_outline),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              counterText: '',
             ),
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 32),
-          // 2. Push-ups.
-          _sectionTitle(theme, 'Push-ups to stop the alarm'),
+          const SizedBox(height: 24),
+          _sectionTitle(theme, 'Exercise'),
           const SizedBox(height: 8),
-          SegmentedButton<int>(
-            segments: kPushUpOptions
-                .map((n) => ButtonSegment<int>(
-                      value: n,
-                      label: Text('$n'),
-                      icon: const Icon(Icons.fitness_center, size: 16),
-                    ))
-                .toList(),
-            selected: {_pushUps},
-            onSelectionChanged: (s) => setState(() => _pushUps = s.first),
-            showSelectedIcon: false,
+          Row(
+            children: [
+              Expanded(
+                child: _exerciseButton(
+                  context,
+                  Icons.fitness_center,
+                  'Push-ups',
+                  _exercise == ExerciseType.pushUps,
+                  () => setState(() => _exercise = ExerciseType.pushUps),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _exerciseButton(
+                  context,
+                  Icons.accessibility_new,
+                  'Squats',
+                  _exercise == ExerciseType.squats,
+                  () => setState(() => _exercise = ExerciseType.squats),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          _sectionTitle(theme, 'Required ${draft.exerciseLabel}'),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.fitness_center, color: Color(0xFFFFB300)),
+                const SizedBox(width: 12),
+                Text(
+                  '$_reps',
+                  style: theme.textTheme.displayMedium
+                      ?.copyWith(fontSize: 40),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  draft.exerciseLabel.toLowerCase(),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurface.withOpacity(0.62),
+                  ),
+                ),
+                const Spacer(),
+                _stepButton(context, Icons.remove, () => _stepReps(-1)),
+                const SizedBox(width: 8),
+                _stepButton(context, Icons.add, () => _stepReps(1)),
+              ],
+            ),
           ),
           const SizedBox(height: 4),
           Text(
-            'The alarm keeps ringing until you finish $_pushUps push-ups. No snooze.',
+            'Tap - / + to choose 5, 10, 15, 20 or 30 reps.',
             style: theme.textTheme.bodySmall,
           ),
-          const SizedBox(height: 32),
-          // 3. Repeat.
+          const SizedBox(height: 24),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Camera counting',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: const Text(
+              'Camera turns on when the alarm rings and counts only '
+              'full, correct reps. On-device only — nothing is uploaded.',
+            ),
+            value: _cameraCounting,
+            onChanged: (v) => setState(() => _cameraCounting = v),
+          ),
+          if (_cameraCounting)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Tap counting backup',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text(
+                'If the light is bad or the phone is placed wrong, '
+                'tap the screen for each rep instead.',
+              ),
+              value: _tapBackup,
+              onChanged: (v) => setState(() => _tapBackup = v),
+            ),
+          const SizedBox(height: 16),
+          _sectionTitle(theme, 'Difficulty'),
+          const SizedBox(height: 8),
+          SegmentedButton<Difficulty>(
+            segments: Difficulty.values
+                .map((d) => ButtonSegment<Difficulty>(
+                      value: d,
+                      label: Text(d.name[0].toUpperCase() + d.name.substring(1)),
+                    ))
+                .toList(),
+            selected: {_difficulty},
+            onSelectionChanged: (s) => setState(() => _difficulty = s.first),
+            showSelectedIcon: false,
+          ),
+          const SizedBox(height: 24),
           _sectionTitle(theme, 'Repeat'),
           const SizedBox(height: 8),
           WeekdayPills(
@@ -210,31 +313,44 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
           Text(
             _weekdays.isEmpty
                 ? 'No days selected — rings every day.'
-                : 'Rings on: ${draft.repeatLabel}.',
+                : _weekdays.length == 7
+                    ? 'Rings every day.'
+                    : 'Rings on: ${draft.repeatLabel}.',
             style: theme.textTheme.bodySmall,
           ),
-          const SizedBox(height: 32),
-          // 4. Label.
-          _sectionTitle(theme, 'Label (optional)'),
+          const SizedBox(height: 24),
+          _sectionTitle(theme, 'Sound'),
           const SizedBox(height: 8),
-          TextField(
-            controller: _labelController,
-            maxLength: 24,
-            textCapitalization: TextCapitalization.sentences,
+          DropdownButtonFormField<String>(
+            value: _sound,
             decoration: InputDecoration(
-              hintText: 'Gym day, Office, School…',
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
               ),
-              counterText: '',
             ),
-            onChanged: (_) => setState(() {}),
+            items: AlarmItem.sounds
+                .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                .toList(),
+            onChanged: (v) {
+              if (v != null) setState(() => _sound = v);
+            },
           ),
           const SizedBox(height: 32),
-          FilledButton(
+          GradientButton(
+            label: _isEdit ? 'Save changes' : 'Save Alarm',
             onPressed: _save,
-            child: Text(_isEdit ? 'Save changes' : 'Save alarm'),
           ),
+          if (_isEdit) ...[
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: _delete,
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Delete this alarm'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppTheme.brandRed,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -242,10 +358,62 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
 
   Widget _sectionTitle(ThemeData theme, String text) {
     return Text(
-      text.toUpperCase(),
-      style: theme.textTheme.labelMedium?.copyWith(
-        letterSpacing: 1.2,
+      text,
+      style: theme.textTheme.labelLarge?.copyWith(
         fontWeight: FontWeight.w700,
+        fontSize: 15,
+      ),
+    );
+  }
+
+  Widget _exerciseButton(BuildContext context, IconData icon, String label,
+      bool selected, VoidCallback onTap) {
+    final scheme = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 56,
+        decoration: BoxDecoration(
+          gradient: selected ? AppTheme.primaryGradient : null,
+          color: selected ? null : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon,
+                size: 20,
+                color: selected
+                    ? Colors.white
+                    : scheme.onSurface.withOpacity(0.6)),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: selected
+                    ? Colors.white
+                    : scheme.onSurface.withOpacity(0.6),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stepButton(BuildContext context, IconData icon, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0xFFFFB300), width: 1.5),
+        ),
+        child: Icon(icon, color: const Color(0xFFFFB300), size: 22),
       ),
     );
   }

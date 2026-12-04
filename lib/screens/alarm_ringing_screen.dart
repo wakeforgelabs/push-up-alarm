@@ -1,22 +1,33 @@
 import 'dart:async';
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../models/alarm.dart';
+import '../services/camera_pose_service.dart';
 import '../services/pushup_counter.dart';
 import '../services/storage_service.dart';
+import '../services/voice_coach.dart';
+import '../theme/app_theme.dart';
 
-/// The ringing screen. No snooze, no dismiss button until the
-/// push-ups are done — that is the whole point of the app.
+/// Ringing screen v3 — UI v2 (approved preview).
 ///
-/// Counting: TAP (primary). Put the phone on the floor, face up,
-/// under your chest. Tap the big area with your nose, chin or hand
-/// for every push-up. One tap = one rep.
-/// Optional accelerometer counting can be switched on from Stats;
-/// it is off by default because it can miscount.
+///   Large time + alarm name, "Alarm will only stop after completing
+///   N push-ups", Required N card, Camera Body Tracking ON, 0 / N,
+///   Get Ready countdown 3, Start Push-ups button, no snooze.
 ///
-/// Layout: dark, sparse, one dominant number — the reps left.
-///   Huge count (96sp) → circular progress ring → "X of Y" →
-///   one huge tap area filling the bottom half. The back button is
-///   blocked (PopScope). Nothing else competes with the count.
+/// Camera counting (core):
+///   * The camera turns on automatically when the alarm rings.
+///   * Phone on the floor to the side, 1.5–2 m away, full body in frame.
+///   * ML Kit pose detection (on-device) -> PoseEvaluator: +1 ONLY on a
+///     full correct rep (down elbow <90° + chest lowered, up elbow
+///     >160° + back straight). Half reps do NOT count.
+///   * Voice feedback ("Go lower", "Good form", rep counts).
+///   * Counting pauses if the body leaves the frame.
+///   * Nothing is uploaded or saved — frames are processed in memory
+///     and dropped immediately.
+///   * If the camera cannot start (no permission, dark room, no camera)
+///     and Tap Counting backup is on, the screen falls back to the tap
+///     area instead of blocking the alarm. Tap counting is DISABLED
+///     while the camera is running, so tapping cannot cheat the count.
 class AlarmRingingScreen extends StatefulWidget {
   final AlarmItem alarm;
   const AlarmRingingScreen({super.key, required this.alarm});
@@ -27,13 +38,22 @@ class AlarmRingingScreen extends StatefulWidget {
 
 class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
   late PushUpCounter _counter;
-  bool _sensorMode = false;
+  final CameraPoseService _camera = CameraPoseService();
+  final VoiceCoach _voice = VoiceCoach();
   bool _done = false;
   bool _finishing = false;
-  int _streak = 0;
-  DateTime _startedAt = DateTime.now();
-  Duration _elapsed = Duration.zero;
+  bool _cameraRunning = false;
+  bool _cameraFailed = false;
+  bool _tapMode = false; // tap backup, only when camera is not counting.
+  bool _started = false; // user tapped Start Push-ups.
+  int _countdown = 3;
+  Timer? _countdownTimer;
   Timer? _ticker;
+  String _feedback = 'Position yourself in camera view to start';
+  bool _paused = false;
+  int _streak = 0;
+  final DateTime _startedAt = DateTime.now();
+  Duration _elapsed = Duration.zero;
   double _tapScale = 1.0;
 
   @override
@@ -45,24 +65,84 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
       onCount: (count) {
         if (!mounted) return;
         setState(() {});
+        _voice.speak('$count');
         if (_counter.isDone) _finish();
       },
     );
-    _init();
+    _voice.init();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _elapsed = DateTime.now().difference(_startedAt));
     });
+    // Camera auto-on as soon as the alarm rings.
+    if (widget.alarm.cameraCounting) {
+      _startCamera();
+    } else {
+      _tapMode = true;
+    }
   }
 
-  Future<void> _init() async {
-    final sensor = await StorageService().loadSensorMode();
+  Future<void> _startCamera() async {
+    _camera.onEvaluation = (ev) {
+      if (!mounted || !_started) return;
+      setState(() {
+        _feedback = ev.feedback;
+        _paused = ev.paused;
+      });
+      if (ev.feedback == 'Good form' || ev.feedback == 'Go lower') {
+        _voice.speak(ev.feedback);
+      }
+    };
+    _camera.onRep = () => _counter.cameraRep();
+    _camera.onError = (message) {
+      if (!mounted) return;
+      setState(() {
+        _cameraFailed = true;
+        _feedback = message;
+        // Fall back to tap counting instead of blocking the alarm —
+        // even if tap backup was off, the alarm must stay stoppable.
+        _tapMode = true;
+      });
+    };
+    final ok = await _camera.start();
     if (!mounted) return;
-    if (sensor) {
-      _counter.sensorEnabled = true;
-      _counter.startSensor();
+    setState(() => _cameraRunning = ok);
+    if (!ok) {
+      setState(() {
+        _cameraFailed = true;
+        _tapMode = true;
+      });
     }
-    setState(() => _sensorMode = sensor);
+  }
+
+  void _onStartPressed() {
+    if (_started) return;
+    setState(() {
+      _started = true;
+      _countdown = 3;
+    });
+    _voice.speak('Get ready');
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() => _countdown -= 1);
+      if (_countdown <= 0) {
+        timer.cancel();
+        _voice.speak('Go');
+      }
+    });
+  }
+
+  /// Switch to tap counting by hand (only when the camera is not
+  /// running, or it failed). While the camera runs, taps do nothing.
+  void _useTapInstead() {
+    if (!widget.alarm.tapBackup) return;
+    setState(() {
+      _tapMode = true;
+      _feedback = 'Tap counting — tap for every rep';
+    });
   }
 
   Future<void> _finish() async {
@@ -70,11 +150,15 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
     _finishing = true;
     _done = true;
     _ticker?.cancel();
+    _countdownTimer?.cancel();
+    await _camera.stop();
+    await _voice.stop();
     await _counter.dispose();
     final streak =
         await StorageService().recordCompletion(widget.alarm.pushUpCount);
     if (!mounted) return;
     setState(() => _streak = streak);
+    await _voice.speak('Done, good morning');
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -82,14 +166,15 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
         icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
         title: const Text('Done — good morning'),
         content: Text(
-          'You did ${widget.alarm.pushUpCount} push-ups in ${_formatDuration(_elapsed)}.\n'
+          'You did ${widget.alarm.pushUpCount} ${widget.alarm.exerciseLabel.toLowerCase()} '
+          'in ${_formatDuration(_elapsed)}.\n'
           'Streak: $streak day${streak == 1 ? '' : 's'}.',
         ),
         actions: [
           FilledButton(
             onPressed: () {
-              Navigator.pop(context); // close dialog
-              Navigator.pop(context); // close ringing screen
+              Navigator.pop(context);
+              Navigator.pop(context);
             },
             child: const Text('START MY DAY'),
           ),
@@ -106,7 +191,7 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
   }
 
   void _onTapArea() {
-    if (_done) return;
+    if (_done || !_tapMode) return;
     setState(() => _tapScale = 0.97);
     Future.delayed(const Duration(milliseconds: 90), () {
       if (mounted) setState(() => _tapScale = 1.0);
@@ -117,179 +202,371 @@ class _AlarmRingingScreenState extends State<AlarmRingingScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _countdownTimer?.cancel();
+    _camera.stop();
+    _voice.dispose();
     _counter.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
     final remaining = widget.alarm.pushUpCount - _counter.count;
-    final progress =
-        _counter.count / widget.alarm.pushUpCount.toDouble();
+    final progress = _counter.count / widget.alarm.pushUpCount.toDouble();
+    final counting = _started && _countdown <= 0;
 
     return PopScope(
-      // Back button must not dismiss the alarm.
-      canPop: false,
+      canPop: false, // back button must not dismiss the alarm.
       child: Scaffold(
         backgroundColor: const Color(0xFF0B0B0F),
         body: SafeArea(
-          child: Column(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
             children: [
-              const SizedBox(height: 16),
-              Text(
-                widget.alarm.timeLabel,
-                style: theme.textTheme.headlineLarge?.copyWith(
-                  color: Colors.white,
-                  fontSize: 28,
-                ),
-              ),
-              Text(
-                widget.alarm.label.isNotEmpty
-                    ? widget.alarm.label
-                    : 'Wake up',
-                style: const TextStyle(color: Colors.white54, fontSize: 15),
-              ),
-              const SizedBox(height: 24),
-              // The dominant number: reps left.
-              Text(
-                _done ? '0' : '$remaining',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 96,
-                  fontWeight: FontWeight.w700,
-                  height: 1.0,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-              Text(
-                _done ? 'push-ups left — done' : 'push-ups left',
-                style: const TextStyle(
-                  color: Color(0xFFFFB300),
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 20),
-              // Progress ring + count + elapsed, one row.
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 56,
-                    height: 56,
-                    child: Stack(
-                      alignment: Alignment.center,
+                  const Icon(Icons.alarm,
+                      size: 28, color: Color(0xFFFF7A00)),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Alarm Ringing',
+                    style: theme.textTheme.titleLarge
+                        ?.copyWith(fontSize: 24),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Center(
+                child: Text(
+                  widget.alarm.time24,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 72,
+                    fontWeight: FontWeight.w800,
+                    height: 1.0,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              Center(
+                child: Text(
+                  widget.alarm.label.isNotEmpty
+                      ? widget.alarm.label.toUpperCase()
+                      : 'WAKEEE UPPP!!!',
+                  style: const TextStyle(
+                    color: Color(0xFFFFB300),
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Center(
+                child: Text(
+                  'Alarm will only stop after completing '
+                  '${widget.alarm.pushUpCount} ${widget.alarm.exerciseLabel.toLowerCase()}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Required card.
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF15151C),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                      color: const Color(0xFFFF7A00).withOpacity(0.45)),
+                ),
+                child: Column(
+                  children: [
+                    Row(
                       children: [
-                        CircularProgressIndicator(
-                          value: progress,
-                          strokeWidth: 6,
-                          backgroundColor: Colors.white12,
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                              Color(0xFFFFB300)),
-                          strokeCap: StrokeCap.round,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFB300),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'REQUIRED:',
+                            style: TextStyle(
+                              color: Colors.black,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ),
+                        const Spacer(),
+                        Icon(
+                          _cameraRunning
+                              ? Icons.videocam
+                              : Icons.videocam_off,
+                          size: 16,
+                          color: _cameraRunning
+                              ? Colors.green
+                              : Colors.white54,
+                        ),
+                        const SizedBox(width: 4),
                         Text(
-                          '${(progress * 100).round()}%',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                          _cameraRunning
+                              ? 'Camera Body Tracking • ON'
+                              : _cameraFailed
+                                  ? 'Camera off — tap backup'
+                                  : 'Camera Body Tracking • OFF',
+                          style: TextStyle(
+                            color: _cameraRunning
+                                ? Colors.green
+                                : Colors.white54,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 24),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${_counter.count} / ${widget.alarm.pushUpCount} done',
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 16),
-                      ),
-                      Text(
-                        'Elapsed ${_formatDuration(_elapsed)}',
-                        style: const TextStyle(
-                            color: Colors.white54, fontSize: 13),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              // Big tap area — this is the counter.
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                  child: AnimatedScale(
-                    scale: _tapScale,
-                    duration: const Duration(milliseconds: 90),
-                    child: GestureDetector(
-                      onTap: _onTapArea,
-                      child: Container(
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFB300),
-                          borderRadius: BorderRadius.circular(24),
+                    const SizedBox(height: 8),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${widget.alarm.pushUpCount}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 48,
+                            fontWeight: FontWeight.w800,
+                            height: 1.0,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
-                        child: const Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.touch_app,
-                                size: 56, color: Color(0xFF1A1200)),
-                            SizedBox(height: 12),
-                            Text(
-                              'TAP HERE',
-                              style: TextStyle(
-                                color: Color(0xFF1A1200),
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.0,
-                              ),
+                        const SizedBox(width: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            widget.alarm.exerciseLabel.toUpperCase(),
+                            style: const TextStyle(
+                              color: Colors.white54,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
                             ),
-                            SizedBox(height: 4),
-                            Text(
-                              'for every push-up',
-                              style: TextStyle(
-                                color: Color(0xFF1A1200),
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            SizedBox(height: 12),
-                            Text(
-                              'Phone on the floor, tap with\nnose / chin / hand',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  color: Color(0x991A1200), fontSize: 14),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
+                        const Spacer(),
+                        Text(
+                          '${_counter.count} / ${widget.alarm.pushUpCount}',
+                          style: const TextStyle(
+                            color: Color(0xFFFF7A00),
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding:
-                    const EdgeInsets.fromLTRB(24, 4, 24, 16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.lock, size: 16, color: Colors.white54),
-                    const SizedBox(width: 6),
-                    Text(
-                      _sensorMode
-                          ? 'Sensor mode on — movement also counts reps.'
-                          : 'No snooze. No skip. Finish to stop the alarm.',
-                      style: const TextStyle(
-                          color: Colors.white54, fontSize: 13),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 8,
+                      backgroundColor: Colors.white12,
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                          Color(0xFFFF7A00)),
+                      borderRadius: BorderRadius.circular(4),
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 16),
+              // Camera preview (live, on-device only).
+              if (widget.alarm.cameraCounting && _cameraRunning)
+                Container(
+                  height: 220,
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: const Color(0xFFFF7A00).withOpacity(0.45)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (_camera.controller != null &&
+                          _camera.isInitialized)
+                        CameraPreview(_camera.controller!),
+                      // Body guide: keep the full body inside this frame.
+                      Center(
+                        child: Container(
+                          width: 200,
+                          height: 180,
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: _paused
+                                  ? Colors.red
+                                  : Colors.white.withOpacity(0.6),
+                              width: 2,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 12,
+                        bottom: 12,
+                        right: 12,
+                        child: Text(
+                          _paused
+                              ? 'Body frame me lao — counting paused'
+                              : _feedback,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            shadows: [
+                              Shadow(color: Colors.black, blurRadius: 6),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (widget.alarm.cameraCounting && _cameraRunning)
+                const SizedBox(height: 12),
+              // Countdown / count display.
+              Center(
+                child: Column(
+                  children: [
+                    if (!_started)
+                      const Text(
+                        'Get Ready!',
+                        style: TextStyle(
+                          color: Color(0xFFFF7A00),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      )
+                    else if (!counting)
+                      Text(
+                        '$_countdown',
+                        style: const TextStyle(
+                          color: Color(0xFFFFB300),
+                          fontSize: 64,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      )
+                    else
+                      Text(
+                        _done ? '0' : '$remaining',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 64,
+                          fontWeight: FontWeight.w800,
+                          height: 1.0,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    Text(
+                      !_started
+                          ? 'Position yourself in camera view to start'
+                          : !counting
+                              ? 'Get Ready!'
+                              : _done
+                                  ? 'push-ups left — done'
+                                  : 'push-ups left  ·  ${_formatDuration(_elapsed)}',
+                      style: const TextStyle(
+                          color: Colors.white54, fontSize: 14),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (!_started)
+                GradientButton(
+                  label: 'Start Push-ups',
+                  icon: Icons.play_arrow,
+                  onPressed: _onStartPressed,
+                )
+              else if (_tapMode)
+                AnimatedScale(
+                  scale: _tapScale,
+                  duration: const Duration(milliseconds: 90),
+                  child: GestureDetector(
+                    onTap: _onTapArea,
+                    child: Container(
+                      height: 120,
+                      decoration: BoxDecoration(
+                        gradient: AppTheme.primaryGradient,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: const Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.touch_app,
+                              size: 40, color: Colors.white),
+                          SizedBox(height: 6),
+                          Text(
+                            'TAP HERE',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            'for every push-up',
+                            style: TextStyle(
+                                color: Colors.white, fontSize: 15),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF15151C),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.videocam,
+                          color: Color(0xFFFFB300)),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Camera is counting — do full push-ups in frame. '
+                          'Half reps do not count.',
+                          style: TextStyle(
+                              color: Colors.white70, fontSize: 13),
+                        ),
+                      ),
+                      if (widget.alarm.tapBackup)
+                        TextButton(
+                          onPressed: _useTapInstead,
+                          child: const Text('Use tap instead'),
+                        ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 12),
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.lock, size: 16, color: Colors.white54),
+                  SizedBox(width: 6),
+                  Text(
+                    'No snooze. No skip. Finish to stop the alarm.',
+                    style: TextStyle(color: Colors.white54, fontSize: 13),
+                  ),
+                ],
               ),
             ],
           ),
