@@ -1,8 +1,9 @@
 name: push_up_alarm
-description: "Push-Up Alarm - Wake Up Fit: alarm that only stops after you finish your push-ups (camera counted). Wake up, work out, keep your streak. Works India + abroad, offline."
+description: "PushAlarm: alarm that only stops after you finish your push-ups (camera counted). Wake up, work out, keep your streak. Works India + abroad, offline."
 publish_to: "none"
-# v3 (2026-12-04): new UI v2, Logo F, ASO name "Push-Up Alarm - Wake Up Fit".
-version: 1.1.0+2
+# v4 (2026-12-04): one-word name "PushAlarm", new orange flame-alarm logo,
+# front-camera counting, Settings screen, alarm reliability fixes.
+version: 1.2.0+3
 
 environment:
   # Raised from >=3.4.0: google_mlkit_pose_detection 0.16.1 needs Dart >=3.12.
@@ -37,4 +38,4 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/logo_f.png
+    - assets/logo.png
