@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Adaptive-icon background: Logo F red (#EF1C1A). The foreground
-         PNG is the white ring + push-up figure from Logo F. -->
-    <color name="ic_launcher_background">#EF1C1A</color>
+    <!-- Adaptive-icon background: new logo orange (#F2500E, dominant
+         orange sampled from the logo gradient top #F86307 -> bottom
+         #EB3714). The foreground PNG is the white alarm + flame. -->
+    <color name="ic_launcher_background">#F2500E</color>
 </resources>
