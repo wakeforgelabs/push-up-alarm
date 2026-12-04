@@ -19,7 +19,7 @@ workflows:
           ls /Library/Java/JavaVirtualMachines/ || ls /usr/lib/jvm/ || true
           java -version || true
           # Codemagic macOS images ship several JDKs; pick Java 17 explicitly
-          # because Gradle 8.11.1 cannot run on Java 25 (needs Gradle 9.1+).
+          # because Gradle 9.5.0 cannot run on Java 25.
           if [ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]; then export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home";
           elif [ -d "/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home" ]; then export JAVA_HOME="/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home";
           elif [ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]; then export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64";
