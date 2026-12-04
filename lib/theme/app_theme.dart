@@ -1,28 +1,40 @@
-// App theme — one deliberate identity, not a default.
+// App theme v3 — Logo F identity.
 //
-// Design dials (see UI_NOTES.md):
-//   Variance HIGH — one dominant element per screen (the next-alarm time,
-//   the ringing count). Everything else recedes.
-//   Motion LOW — no blanket fades. Only progress, switch, and tap feedback move.
-//   Density — home is a dense list like Google Clock / Alarmy; ringing is sparse.
-//
-// Palette: dark-first, near-black, ONE accent.
-//   Amber #FFB300 is the morning / wake-up colour (Alarmy's yellow identity
-//   family, our own shade). It marks only the primary action, the active
-//   toggle, progress, and the streak flame. It never appears as a gradient
-//   and never fills a whole card.
-//   No purple/blue gradient anywhere. No emoji in chrome — Material icons only.
-//   Radii: 12dp cards, 16dp sheets, 8dp chips. Spacing on an 8pt grid.
+// Palette (locked 2026-12-04, Jeetu chose Logo F):
+//   Primary red #EF1C1A — the logo's red background. Marks the primary
+//   action, the active toggle, progress and the streak.
+//   Secondary orange #FF7A00 -> #FFB300 — gradient for the big primary
+//   button / + button only, matching the approved UI v2 previews.
+//   Dark background #0B0B0F, dark surface #15151C. No purple/blue.
+//   No emoji in chrome — Material icons only.
+//   Radii: 12dp cards, 16dp sheets/buttons, 8dp chips. 8pt spacing.
 //   Type: Material 3 type scale, system Roboto, tabular figures for times.
+//   One dominant element per screen (next-alarm time, ringing count).
 import 'package:flutter/material.dart';
 
 class AppTheme {
   AppTheme._();
 
-  static const Color amber = Color(0xFFFFB300);
-  static const Color amberDark = Color(0xFFE69F00);
+  /// Logo F red.
+  static const Color brandRed = Color(0xFFEF1C1A);
+  static const Color brandRedDark = Color(0xFFC41412);
+  /// Orange secondary, used only as the second stop of the primary gradient.
+  static const Color brandOrange = Color(0xFFFF7A00);
+  static const Color brandAmber = Color(0xFFFFB300);
 
-  // Dark scheme — the primary design. Alarm apps live at night.
+  /// Red -> orange gradient for the big primary button / + button.
+  static const LinearGradient primaryGradient = LinearGradient(
+    colors: [brandOrange, brandRed],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+  static const LinearGradient primaryGradientVertical = LinearGradient(
+    colors: [brandAmber, brandOrange, brandRed],
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+  );
+
+  // Dark scheme — the primary (only) design in v3. Alarm apps live at night.
   static const Color darkBackground = Color(0xFF0B0B0F);
   static const Color darkSurface = Color(0xFF15151C);
   static const Color darkSurfaceVariant = Color(0xFF1E1E27);
@@ -31,21 +43,12 @@ class AppTheme {
   static const Color darkSecondary = Color(0xFF9A9AA5);
   static const Color darkTertiary = Color(0xFF6B6B76);
 
-  // Light scheme — same amber, warm paper background, not cream-orange.
-  static const Color lightBackground = Color(0xFFF7F6F3);
-  static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightSurfaceVariant = Color(0xFFEFEDE8);
-  static const Color lightOutline = Color(0xFFDDD9D1);
-  static const Color lightOnSurface = Color(0xFF14141A);
-  static const Color lightSecondary = Color(0xFF5A5A63);
-  static const Color lightTertiary = Color(0xFF8A8A92);
-
   static ThemeData dark() {
     const scheme = ColorScheme.dark(
-      primary: amber,
-      onPrimary: Color(0xFF1A1200),
-      secondary: amber,
-      onSecondary: Color(0xFF1A1200),
+      primary: brandRed,
+      onPrimary: Color(0xFFFFFFFF),
+      secondary: brandOrange,
+      onSecondary: Color(0xFFFFFFFF),
       surface: darkSurface,
       onSurface: darkOnSurface,
       surfaceContainerLow: darkSurfaceVariant,
@@ -53,34 +56,19 @@ class AppTheme {
       outline: darkOutline,
       error: Color(0xFFFF6B5E),
     );
-    return _build(scheme, darkBackground, darkSecondary, darkTertiary, true);
+    return _build(scheme, darkBackground, darkSecondary, darkTertiary);
   }
 
-  static ThemeData light() {
-    const scheme = ColorScheme.light(
-      primary: amberDark,
-      onPrimary: Color(0xFFFFFFFF),
-      secondary: amberDark,
-      onSecondary: Color(0xFFFFFFFF),
-      surface: lightSurface,
-      onSurface: lightOnSurface,
-      surfaceContainerLow: lightSurfaceVariant,
-      surfaceContainerHighest: lightSurfaceVariant,
-      outline: lightOutline,
-      error: Color(0xFFB3261E),
-    );
-    return _build(scheme, lightBackground, lightSecondary, lightTertiary, false);
-  }
+  // Kept for compatibility; v3 forces dark mode (themeMode: ThemeMode.dark).
+  static ThemeData light() => dark();
 
   static ThemeData _build(ColorScheme scheme, Color background,
-      Color secondary, Color tertiary, bool isDark) {
+      Color secondary, Color tertiary) {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
-      brightness: isDark ? Brightness.dark : Brightness.light,
-      // Material 3 type scale. Times use tabular figures so digits
-      // never shift width when the clock ticks.
+      brightness: Brightness.dark,
       textTheme: TextTheme(
         displayLarge: TextStyle(
           fontSize: 57,
@@ -144,7 +132,9 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected) ? scheme.onPrimary : null),
+            states.contains(WidgetState.selected)
+                ? const Color(0xFFFFFFFF)
+                : null),
         trackColor: WidgetStateProperty.resolveWith((states) =>
             states.contains(WidgetState.selected)
                 ? scheme.primary
@@ -160,7 +150,7 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -175,6 +165,57 @@ class AppTheme {
       chipTheme: ChipThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         side: BorderSide(color: scheme.outline),
+      ),
+    );
+  }
+}
+
+/// Big primary button with the red->orange gradient (UI v2 Save / Start).
+class GradientButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  const GradientButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: AppTheme.primaryGradient,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: ElevatedButton(
+          onPressed: onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            textStyle:
+                const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 22),
+                const SizedBox(width: 8),
+              ],
+              Text(label),
+            ],
+          ),
+        ),
       ),
     );
   }
