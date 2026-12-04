@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Adaptive-icon background: the app's amber. -->
-    <color name="ic_launcher_background">#FFB300</color>
+    <!-- Adaptive-icon background: Logo F red (#EF1C1A). The foreground
+         PNG is the white ring + push-up figure from Logo F. -->
+    <color name="ic_launcher_background">#EF1C1A</color>
 </resources>
