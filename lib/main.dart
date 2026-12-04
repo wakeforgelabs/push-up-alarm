@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'screens/home_screen.dart';
 import 'screens/alarm_ringing_screen.dart';
+import 'screens/leaderboard_screen.dart';
 import 'screens/stats_screen.dart';
 import 'services/alarm_service.dart';
 import 'services/storage_service.dart';
@@ -53,18 +54,20 @@ class PushUpAlarmApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Push-Up Alarm',
+      // Play Store / ASO title (locked 2026-12-04). Launcher label
+      // stays "Push-Up Alarm" (AndroidManifest).
+      title: 'Push-Up Alarm - Wake Up Fit',
       debugShowCheckedModeBanner: false,
       navigatorKey: navigatorKey,
-      // Dark is the primary design (alarm apps live at night);
-      // light follows the system when the user prefers it.
-      theme: AppTheme.light(),
+      // v3 is dark-only, matching the approved UI v2 previews.
+      theme: AppTheme.dark(),
       darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.system,
+      themeMode: ThemeMode.dark,
       initialRoute: '/',
       routes: {
         '/': (context) => const HomeScreen(),
         '/stats': (context) => const StatsScreen(),
+        '/leaderboard': (context) => const LeaderboardScreen(),
       },
       // Ringing screen is pushed with an AlarmItem argument, so it is
       // handled via onGenerateRoute, not the static routes above.
