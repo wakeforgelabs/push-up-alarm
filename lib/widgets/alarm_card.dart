@@ -176,7 +176,8 @@ class AlarmCard extends StatelessWidget {
 /// Shared delete confirmation — used by the card trash icon, swipe-left
 /// and the edit screen. Always "Delete alarm? Yes / Cancel", never a
 /// silent delete.
-Future<bool> confirmDeleteAlarm(BuildContext context, AlarmItem alarm) async {
+Future<bool> confirmDeleteAlarm(BuildContext context, AlarmItem alarm,
+    {bool use24Hour = true}) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
