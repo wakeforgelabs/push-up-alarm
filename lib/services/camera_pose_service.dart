@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart'
+    hide PoseLandmark;
 import 'pose_evaluator.dart';
 
 /// Camera body-tracking for the ringing screen.
@@ -108,11 +109,11 @@ class CameraPoseService {
   /// consistent orientation.
   InputImage? _toInputImage(CameraImage image) {
     try {
-      final allBytes = WriteBuffer();
+      final builder = BytesBuilder();
       for (final plane in image.planes) {
-        allBytes.putUint8List(plane.bytes);
+        builder.add(plane.bytes);
       }
-      final bytes = allBytes.done().buffer.asUint8List();
+      final bytes = builder.takeBytes();
       final format = InputImageFormatValue.fromRawValue(image.format.raw) ??
           InputImageFormat.nv21;
       final metadata = InputImageMetadata(

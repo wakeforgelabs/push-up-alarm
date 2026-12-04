@@ -52,6 +52,19 @@ class PushUpCounter {
     onCount(count);
   }
 
+  /// Camera counting — called by CameraPoseService only when
+  /// PoseEvaluator confirms a FULL correct rep (down elbow <90° with
+  /// chest lowered, then up elbow >160° with a straight back).
+  /// Half reps never reach this call. Debounced at 600 ms.
+  void cameraRep() {
+    if (isDone) return;
+    final now = DateTime.now();
+    if (now.difference(_lastRepAt).inMilliseconds < 600) return;
+    _lastRepAt = now;
+    count += 1;
+    onCount(count);
+  }
+
   void startSensor() {
     if (!sensorEnabled || _sensorRunning) return;
     _sensorRunning = true;

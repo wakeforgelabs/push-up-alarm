@@ -11,6 +11,8 @@ class StorageService {
   static const _bestStreakKey = 'best_streak_v1';
   static const _dailyGoalKey = 'daily_goal_v1';
   static const _sensorModeKey = 'sensor_mode_v1';
+  static const _cameraCountingKey = 'camera_counting_v1';
+  static const _tapBackupKey = 'tap_backup_v1';
   // Per-day push-up totals, stored as {"2026-12-04": 20}. This is the
   // only data the weekly chart on the stats screen reads — it never
   // invents numbers. Days with no entry render as zero.
@@ -45,6 +47,31 @@ class StorageService {
 
   Future<bool> loadSensorMode() async =>
       (await SharedPreferences.getInstance()).getBool(_sensorModeKey) ?? false;
+
+  /// Camera counting is ON by default in v3; tap backup is ON by default.
+  Future<bool> loadCameraCounting() async =>
+      (await SharedPreferences.getInstance())
+          .getBool(_cameraCountingKey) ??
+      true;
+
+  Future<bool> loadTapBackup() async =>
+      (await SharedPreferences.getInstance()).getBool(_tapBackupKey) ?? true;
+
+  Future<void> setCameraCounting(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_cameraCountingKey, enabled);
+  }
+
+  Future<void> setTapBackup(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_tapBackupKey, enabled);
+  }
+
+  /// Total push-ups in the last 7 days (used by Ranks).
+  Future<int> loadWeeklyReps() async {
+    final daily = await loadDailyPushUps(days: 7);
+    return daily.values.fold<int>(0, (a, b) => a + b);
+  }
 
   /// Push-ups per day for the last [days] days, oldest first.
   /// Keys are DateTime at midnight; missing days are 0.
