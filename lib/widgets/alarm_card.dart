@@ -15,6 +15,7 @@ class AlarmCard extends StatelessWidget {
   final VoidCallback onTest;
   final ValueChanged<bool> onToggle;
   final VoidCallback onDelete;
+  final bool use24Hour; // Settings: 12h / 24h time format.
 
   const AlarmCard({
     super.key,
@@ -23,6 +24,7 @@ class AlarmCard extends StatelessWidget {
     required this.onTest,
     required this.onToggle,
     required this.onDelete,
+    this.use24Hour = true,
   });
 
   @override
@@ -61,7 +63,7 @@ class AlarmCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          alarm.time24,
+                          alarm.timeDisplay(use24Hour),
                           style: theme.textTheme.headlineLarge?.copyWith(
                             fontSize: 40,
                             fontWeight: FontWeight.w800,
@@ -129,7 +131,7 @@ class AlarmCard extends StatelessWidget {
                   IconButton(
                     icon: const Icon(Icons.delete_outline, size: 22),
                     tooltip: 'Delete alarm',
-                    color: const Color(0xFFEF1C1A),
+                    color: const Color(0xFFF2500E),
                     onPressed: onDelete,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
@@ -180,7 +182,7 @@ Future<bool> confirmDeleteAlarm(BuildContext context, AlarmItem alarm) async {
     builder: (context) => AlertDialog(
       title: const Text('Delete alarm?'),
       content: Text(
-        '${alarm.time24} · ${alarm.label.isNotEmpty ? alarm.label : 'Wake up'}'
+        '${alarm.timeDisplay(use24Hour)} · ${alarm.label.isNotEmpty ? alarm.label : 'Wake up'}'
         ' · ${alarm.repeatLabel} will not ring again.',
       ),
       actions: [
@@ -190,7 +192,7 @@ Future<bool> confirmDeleteAlarm(BuildContext context, AlarmItem alarm) async {
         ),
         TextButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('Yes', style: TextStyle(color: Color(0xFFEF1C1A))),
+          child: const Text('Yes', style: TextStyle(color: Color(0xFFF2500E))),
         ),
       ],
     ),
