@@ -1,10 +1,11 @@
-// App theme v3 — Logo F identity.
+// App theme v4 — new logo identity (orange flame alarm, 2026-12-04).
 //
-// Palette (locked 2026-12-04, Jeetu chose Logo F):
-//   Primary red #EF1C1A — the logo's red background. Marks the primary
-//   action, the active toggle, progress and the streak.
-//   Secondary orange #FF7A00 -> #FFB300 — gradient for the big primary
-//   button / + button only, matching the approved UI v2 previews.
+// Palette (sampled from the new logo, Jeetu sent it):
+//   Primary orange #F2500E — dominant orange of the logo gradient
+//   (top #F86307 -> bottom #EB3714). Marks the primary action, the
+//   active toggle, progress and the streak.
+//   Gradient #F86307 -> #F2500E -> #EB3714 for the big primary button
+//   / + button. Amber #FFB300 kept for highlights.
 //   Dark background #0B0B0F, dark surface #15151C. No purple/blue.
 //   No emoji in chrome — Material icons only.
 //   Radii: 12dp cards, 16dp sheets/buttons, 8dp chips. 8pt spacing.
@@ -15,21 +16,26 @@ import 'package:flutter/material.dart';
 class AppTheme {
   AppTheme._();
 
-  /// Logo F red.
-  static const Color brandRed = Color(0xFFEF1C1A);
-  static const Color brandRedDark = Color(0xFFC41412);
-  /// Orange secondary, used only as the second stop of the primary gradient.
-  static const Color brandOrange = Color(0xFFFF7A00);
+  /// New logo orange — dominant colour of the flame-alarm logo.
+  static const Color brandOrange = Color(0xFFF2500E);
+  static const Color brandOrangeLight = Color(0xFFF86307);
+  static const Color brandOrangeDeep = Color(0xFFEB3714);
   static const Color brandAmber = Color(0xFFFFB300);
 
-  /// Red -> orange gradient for the big primary button / + button.
+  /// Kept as aliases so older references still compile: the old
+  /// Logo F red is gone — "red" now means the deep end of the
+  /// orange gradient. Prefer brandOrange / brandOrangeDeep directly.
+  static const Color brandRed = brandOrangeDeep;
+  static const Color brandRedDark = Color(0xFFC42A0E);
+
+  /// Orange gradient for the big primary button / + button.
   static const LinearGradient primaryGradient = LinearGradient(
-    colors: [brandOrange, brandRed],
+    colors: [brandOrangeLight, brandOrange, brandOrangeDeep],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
   static const LinearGradient primaryGradientVertical = LinearGradient(
-    colors: [brandAmber, brandOrange, brandRed],
+    colors: [brandAmber, brandOrangeLight, brandOrangeDeep],
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
   );
@@ -45,7 +51,7 @@ class AppTheme {
 
   static ThemeData dark() {
     const scheme = ColorScheme.dark(
-      primary: brandRed,
+      primary: brandOrange,
       onPrimary: Color(0xFFFFFFFF),
       secondary: brandOrange,
       onSecondary: Color(0xFFFFFFFF),
@@ -170,7 +176,7 @@ class AppTheme {
   }
 }
 
-/// Big primary button with the red->orange gradient (UI v2 Save / Start).
+/// Big primary button with the orange gradient (UI v2 Save / Start).
 class GradientButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
