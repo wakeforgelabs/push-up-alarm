@@ -113,7 +113,8 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
   }
 
   Future<void> _delete() async {
-    if (await confirmDeleteAlarm(context, _currentDraft())) {
+    if (await confirmDeleteAlarm(context, _currentDraft(),
+        use24Hour: _use24Hour)) {
       await widget.onDelete?.call();
       if (mounted) Navigator.pop(context);
     }
