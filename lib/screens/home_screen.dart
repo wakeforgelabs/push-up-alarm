@@ -5,14 +5,13 @@ import '../services/permission_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/alarm_card.dart';
-import 'leaderboard_screen.dart';
-import 'menu_screen.dart';
+import 'settings_screen.dart';
 import 'set_alarm_screen.dart';
 import 'stats_screen.dart';
 
 /// Home shell v3 — UI v2 (approved preview).
 ///
-/// Bottom nav: Alarms / Progress / Ranks / Menu. Centre + button on the
+/// Bottom nav: Alarms / Progress / Settings. Centre + button on the
 /// Alarms tab (big red/orange circle, floating above the nav).
 /// Alarms tab: "Alarms — N" header, dark cards with orange border, big
 /// 24h time, chips, "Next: in …", toggle + trash on every card.
@@ -39,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tab = 0;
   bool? _exactAlarmOk; // null = not checked yet.
   bool _permissionChecked = false;
+  bool _use24Hour = true; // Settings: 12h / 24h.
 
   @override
   void initState() {
@@ -58,19 +58,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Coming back from Settings (or anywhere) — re-check so the FIX
     // banner hides the moment exact alarms are turned on.
-    if (state == AppLifecycleState.resumed) _checkExactAlarm();
+    if (state == AppLifecycleState.resumed) {
+      // v4: re-check exact alarms AND re-schedule all alarms on
+      // every resume — if the user just granted the permission in
+      // Settings, the alarms must be re-armed immediately.
+      _checkExactAlarm();
+      _rescheduleAll();
+      _loadTimeFormat();
+    }
   }
 
   Future<void> _load() async {
     final alarms = await _storage.loadAlarms();
     final streak = await _storage.loadStreak();
     final total = await _storage.loadTotalPushUps();
+    final use24 = await _storage.loadUse24Hour();
     if (!mounted) return;
     setState(() {
       _alarms = alarms;
       _streak = streak;
       _totalPushUps = total;
+      _use24Hour = use24;
     });
+  }
+
+  Future<void> _loadTimeFormat() async {
+    final use24 = await _storage.loadUse24Hour();
+    if (!mounted) return;
+    setState(() => _use24Hour = use24);
+  }
+
+  Future<void> _rescheduleAll() async {
+    final alarms = await _storage.loadAlarms();
+    await AlarmService.cancelAll();
+    await AlarmService.scheduleAll(alarms);
   }
 
   Future<void> _checkPermissions() async {
@@ -123,7 +144,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           SnackBar(
             content: Text(
               'Alarm set for ${result.dayWord(AlarmService.nextOccurrence(result))} '
-              '${result.time24} — ${AlarmItem.ringsInLabel(AlarmService.nextOccurrence(result))}.',
+              '${result.timeDisplay(_use24Hour)} — ${AlarmItem.ringsInLabel(AlarmService.nextOccurrence(result))}.',
             ),
           ),
         );
@@ -168,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Alarm ${alarm.time24} deleted'),
+          content: Text('Alarm ${alarm.timeDisplay(_use24Hour)} deleted'),
           action: SnackBarAction(
             label: 'UNDO',
             onPressed: () async {
@@ -203,10 +224,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         body = const StatsScreen(embedded: true);
         break;
       case 2:
-        body = const LeaderboardScreen(embedded: true);
-        break;
-      case 3:
-        body = const MenuScreen(embedded: true);
+        body = const SettingsScreen(embedded: true);
         break;
       default:
         body = _buildAlarmTab(theme, scheme);
@@ -223,7 +241,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 gradient: AppTheme.primaryGradient,
                 boxShadow: [
                   BoxShadow(
-                    color: Color(0x66EF1C1A),
+                    color: Color(0x66F2500E),
                     blurRadius: 16,
                     offset: Offset(0, 6),
                   ),
@@ -254,14 +272,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             label: 'Progress',
           ),
           NavigationDestination(
-            icon: Icon(Icons.emoji_events_outlined),
-            selectedIcon: Icon(Icons.emoji_events),
-            label: 'Ranks',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.menu),
-            selectedIcon: Icon(Icons.menu),
-            label: 'Menu',
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
           ),
         ],
       ),
@@ -377,6 +390,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onDismissed: (_) => _delete(alarm),
             child: AlarmCard(
               alarm: alarm,
+              use24Hour: _use24Hour,
               onTap: () => _openEdit(alarm),
               onTest: () => _testRing(alarm),
               onToggle: (v) => _toggle(alarm, v),

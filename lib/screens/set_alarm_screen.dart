@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/alarm.dart';
 import '../services/alarm_service.dart';
+import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/alarm_card.dart' show confirmDeleteAlarm;
 import '../widgets/weekday_pills.dart';
@@ -43,10 +44,14 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
   late bool _tapBackup;
   late Difficulty _difficulty;
   late String _sound;
+  bool _use24Hour = true;
 
   @override
   void initState() {
     super.initState();
+    StorageService().loadUse24Hour().then((v) {
+      if (mounted) setState(() => _use24Hour = v);
+    });
     final e = widget.existing;
     _time = e != null
         ? TimeOfDay(hour: e.hour, minute: e.minute)
@@ -159,7 +164,7 @@ class _SetAlarmScreenState extends State<SetAlarmScreen> {
                       color: Color(0xFFFFB300), size: 28),
                   const SizedBox(width: 16),
                   Text(
-                    draft.time24,
+                    draft.timeDisplay(_use24Hour),
                     style: theme.textTheme.displayMedium,
                   ),
                   const Spacer(),
